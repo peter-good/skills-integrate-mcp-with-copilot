@@ -1,17 +1,58 @@
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   const activitiesList = document.getElementById("activities-list");
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const signupAccessMessage = document.getElementById("signup-access-message");
+  const loginOpenButton = document.getElementById("login-open");
+  const loginDialog = document.getElementById("login-dialog");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+  const loginCancelButton = document.getElementById("login-cancel");
+  const teacherStatus = document.getElementById("teacher-status");
+  const logoutButton = document.getElementById("logout-button");
+  let isTeacher = false;
+
+  function updateAuthControls() {
+    loginOpenButton.classList.toggle("hidden", isTeacher);
+    teacherStatus.classList.toggle("hidden", !isTeacher);
+    teacherStatus.textContent = isTeacher ? "Teacher signed in" : "";
+    logoutButton.classList.toggle("hidden", !isTeacher);
+    signupForm.classList.toggle("hidden", !isTeacher);
+    signupAccessMessage.classList.toggle("hidden", isTeacher);
+  }
+
+  async function fetchAuthStatus() {
+    try {
+      const response = await fetch("/auth/me");
+      if (!response.ok) {
+        throw new Error("Unable to check teacher login status");
+      }
+
+      const result = await response.json();
+      isTeacher = result.authenticated === true;
+    } catch (error) {
+      isTeacher = false;
+      signupAccessMessage.textContent =
+        "Teacher status is unavailable. Activity changes are disabled.";
+      console.error("Error checking teacher login status:", error);
+    }
+
+    updateAuthControls();
+  }
 
   // Function to fetch activities from API
   async function fetchActivities() {
     try {
       const response = await fetch("/activities");
+      if (!response.ok) {
+        throw new Error("Unable to load activities");
+      }
       const activities = await response.json();
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.length = 1;
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -29,8 +70,14 @@ document.addEventListener("DOMContentLoaded", () => {
               <ul class="participants-list">
                 ${details.participants
                   .map(
-                    (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                    (email) => `<li>
+                      <span class="participant-email">${email}</span>
+                      ${
+                        isTeacher
+                          ? `<button class="delete-btn" data-activity="${name}" data-email="${email}" aria-label="Unregister ${email}">❌</button>`
+                          : ""
+                      }
+                    </li>`
                   )
                   .join("")}
               </ul>
@@ -110,6 +157,64 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  loginOpenButton.addEventListener("click", () => {
+    loginMessage.textContent = "";
+    loginMessage.className = "hidden";
+    loginDialog.showModal();
+  });
+
+  loginCancelButton.addEventListener("click", () => {
+    loginDialog.close();
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    loginMessage.textContent = "";
+    loginMessage.className = "hidden";
+
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.detail || "Unable to log in");
+      }
+
+      isTeacher = true;
+      loginForm.reset();
+      loginDialog.close();
+      updateAuthControls();
+      await fetchActivities();
+    } catch (error) {
+      loginMessage.textContent = error.message;
+      loginMessage.className = "message error";
+    }
+  });
+
+  logoutButton.addEventListener("click", async () => {
+    try {
+      const response = await fetch("/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        throw new Error("Unable to log out");
+      }
+
+      isTeacher = false;
+      updateAuthControls();
+      await fetchActivities();
+    } catch (error) {
+      messageDiv.textContent = error.message;
+      messageDiv.className = "message error";
+      messageDiv.classList.remove("hidden");
+    }
+  });
+
   // Handle form submission
   signupForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -156,5 +261,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Initialize app
+  await fetchAuthStatus();
   fetchActivities();
 });
